@@ -1030,3 +1030,50 @@ fn print_after_end_to_last_negative_is_empty() {
 fn print_after_end_to_second_to_last_negative_is_empty() {
     test_fn(vec!["choose", "5:-2"], "a b c d e", "");
 }
+
+// Regression tests for reversed ranges with a negative start and a
+// non-negative end: they must behave like the equivalent range written
+// with non-negative indices only. On "a b c d e", -4 is field 1, -2 is
+// field 3, and -1 is field 4. The inclusive forms already worked; the
+// exclusive forms decided the direction from the raw signs, before the
+// negative start was resolved against the line length.
+#[test]
+fn print_neg1_to_0_reversed_exclusive() {
+    // Like `4..0`.
+    test_fn(vec!["choose", "-1..0"], "a b c d e", "d c b a");
+}
+
+#[test]
+fn print_neg2_to_1_reversed_exclusive() {
+    // Like `3..1`.
+    test_fn(vec!["choose", "-2..1"], "a b c d e", "c b");
+}
+
+#[test]
+fn print_neg2_to_1_reversed_inclusive() {
+    // Like `3:1`.
+    test_fn(vec!["choose", "-2:1"], "a b c d e", "d c b");
+}
+
+#[test]
+fn print_neg1_to_0_reversed_colon_exclusive() {
+    // Like `-x 4:0`.
+    test_fn(vec!["choose", "-x", "-1:0"], "a b c d e", "d c b a");
+}
+
+#[test]
+fn print_neg4_to_3_forward_exclusive() {
+    // Like `1..3`: the larger index (field 3) is excluded.
+    test_fn(vec!["choose", "-4..3"], "a b c d e", "b c");
+}
+
+#[test]
+fn print_neg4_to_1_exclusive_is_empty() {
+    // Like `1..1`.
+    test_fn(vec!["choose", "-4..1"], "a b c d e", "");
+}
+
+#[test]
+fn print_neg1_to_0_reversed_character_wise_exclusive() {
+    test_fn(vec!["choose", "-1..0", "-c"], "abcde", "dcba");
+}

@@ -126,23 +126,77 @@ impl Choice {
     {
         let vec = iter.collect::<Vec<_>>();
 
-        if let Some((start, end)) = self.get_negative_start_end(&vec)? {
-            if end > start {
-                for word in vec[start..std::cmp::min(end, vec.len() - 1)].iter() {
-                    handle.write_choice(*word, config, true)?;
-                }
-                handle.write_choice(vec[std::cmp::min(end, vec.len() - 1)], config, false)?;
-            } else if self.start < 0 {
-                for word in vec[end + 1..=std::cmp::min(start, vec.len() - 1)]
-                    .iter()
-                    .rev()
-                {
-                    handle.write_choice(*word, config, true)?;
-                }
-                handle.write_choice(vec[end], config, false)?;
-            } else if start == end && self.start < vec.len().try_into()? {
-                handle.write_choice(vec[start], config, false)?;
+        if vec.is_empty() {
+            return Ok(());
+        }
+
+        // Resolve negative indices against this line's length first, so that
+        // a range with a negative start behaves like the equivalent
+        // non-negative range: on a five-field line, `-1..0` is `4..0` and
+        // `-2..1` is `3..1`. Deciding the direction (or which end an
+        // exclusive range excludes) from the raw signs gets reversed
+        // mixed-sign ranges wrong, because a negative start is always
+        // smaller than a non-negative end before resolution.
+        let len: isize = vec.len().try_into()?;
+        let resolve = |index: isize| -> Result<isize> {
+            if index < 0 {
+                // Preserve the existing error for `isize::MIN`, whose
+                // absolute value is not representable.
+                index.checked_abs().ok_or_else(|| {
+                    Error::Config(format!(
+                        "Minimum index value supported is isize::MIN + 1 ({})",
+                        isize::MIN + 1
+                    ))
+                })?;
+                Ok(len + index)
+            } else {
+                Ok(index)
             }
+        };
+        let start = resolve(self.start)?;
+        let end = resolve(self.end)?;
+
+        if self.kind == ChoiceKind::Single {
+            if start >= 0 && start < len {
+                handle.write_choice(vec[start as usize], config, false)?;
+            }
+            return Ok(());
+        }
+
+        // A non-negative start with a negative end is a forward slice
+        // (`1:-1` means "field 1 through the last field"); when the line is
+        // too short for that slice it is empty rather than reversed. This
+        // preserves the long-standing behaviour covered by the existing
+        // tests and e2e fixtures, so only ranges with a negative start can
+        // be reversed here.
+        if self.start >= 0 && self.end < 0 && end < start {
+            return Ok(());
+        }
+
+        let exclusive = self.kind == ChoiceKind::RustExclusiveRange
+            || (config.opt.exclusive && self.kind == ChoiceKind::ColonRange);
+
+        // An exclusive range excludes the larger index, whichever end of the
+        // range that is: `1..3` prints fields 1 and 2, `3..1` prints 2 and 1.
+        let mut lo = std::cmp::min(start, end);
+        let mut hi = std::cmp::max(start, end);
+        if exclusive {
+            hi -= 1;
+        }
+        lo = std::cmp::max(lo, 0);
+        hi = std::cmp::min(hi, len - 1);
+        if lo > hi {
+            return Ok(());
+        }
+
+        let indices: Vec<usize> = if end >= start {
+            (lo..=hi).map(|i| i as usize).collect()
+        } else {
+            (lo..=hi).rev().map(|i| i as usize).collect()
+        };
+        let mut indices = indices.iter().peekable();
+        while let Some(&index) = indices.next() {
+            handle.write_choice(vec[index], config, indices.peek().is_some())?;
         }
 
         Ok(())
@@ -189,6 +243,7 @@ impl Choice {
     /// function with a purely positive range.
     ///
     /// Returns Ok(None) if the resulting choice range would not include any item in the slice.
+    #[cfg(test)]
     fn get_negative_start_end<T>(&self, slice: &[T]) -> Result<Option<(usize, usize)>> {
         if slice.is_empty() {
             return Ok(None);
