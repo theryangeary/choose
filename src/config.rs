@@ -13,8 +13,15 @@ pub struct Config {
 impl Config {
     pub fn new(mut opt: Opt) -> Self {
         for choice in &mut opt.choices {
-            if (opt.exclusive && choice.kind == ChoiceKind::ColonRange)
-                || choice.kind == ChoiceKind::RustExclusiveRange
+            // Ranges involving a negative index are handled in
+            // `print_choice_negative`, where the line length is known and the
+            // direction of the range can be determined after resolving the
+            // negative index. Adjusting here would guess the direction from
+            // the raw signs, which is wrong for reversed mixed-sign ranges
+            // such as `-1..0` or `-2..1`.
+            if !choice.has_negative_index()
+                && ((opt.exclusive && choice.kind == ChoiceKind::ColonRange)
+                    || choice.kind == ChoiceKind::RustExclusiveRange)
             {
                 if choice.is_reverse_range() {
                     choice.start -= 1;
